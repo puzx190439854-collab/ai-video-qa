@@ -7,6 +7,9 @@ something that is quietly 24 fps, 240 frames, with a stutter where the edit
 slow-stretched a clip and a flicker where the background was redrawn frame to
 frame. `ai-video-qa` checks the file you actually received:
 
+- **Prompt spec parsing** — pull the resolution/fps/frames/duration out of
+  the generation prompt itself (Chinese or English), catch arithmetic that
+  doesn't add up *before* you generate, and emit a reusable spec file.
 - **Spec verification** — resolution, fps, real decoded frame count and
   duration against what you asked for (container metadata is not trusted;
   frames are counted).
@@ -81,6 +84,32 @@ cat > spec.json <<'EOF'
 EOF
 ai-video-qa clip.mp4 --expect-json spec.json --strict
 ```
+
+### Check the prompt before you generate
+
+The spec usually starts life buried in prompt prose. `prompt` extracts it
+(Chinese or English), cross-checks the arithmetic, and writes the spec file
+above for you:
+
+```bash
+ai-video-qa prompt "横向 16:9，1280×720，24 帧每秒，连续 238 帧，片长约 9.92 秒" \
+    --spec-out spec.json
+# Stated spec:    {"width": 1280, "height": 720, "fps": 24,
+#                  "frames": 238, "duration_seconds": 9.92}
+# Result: CONSISTENT
+
+ai-video-qa prompt "720x1280, 30 fps, 365 frames, 10 seconds"
+# warning: frames/duration mismatch: 365 frames at 30 fps is 12.167s,
+#          not 10s (10s at 30 fps would be 300 frames)
+# Result: INCONSISTENT   (exit code 1)
+```
+
+It also understands "12 秒又 5 帧" (12s + 5 frames = 365 frames at 30 fps),
+flags a stated aspect ratio that contradicts the resolution, and ignores
+storyboard time ranges like `00.000—00.250 秒`. Pass a file path or `-`
+(stdin) instead of literal text for long prompts. Then generate, and verify
+the result with `--expect-json spec.json`: prompt checked before, file
+checked after.
 
 ### As a library
 

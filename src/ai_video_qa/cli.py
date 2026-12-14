@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .core import VideoQAError, inspect_video, make_contact_sheet
+from .prompt_spec import parse_prompt_spec
 
 
 def _parse_size(value: str) -> tuple[int, int]:
@@ -51,7 +52,59 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _prompt_main(argv: list[str]) -> int:
+    """`ai-video-qa prompt <file|text> [--spec-out spec.json] [--json]`."""
+    p = argparse.ArgumentParser(
+        prog="ai-video-qa prompt",
+        description="Extract the spec stated in a generation prompt, "
+                    "cross-check its arithmetic, and emit a spec file "
+                    "for --expect-json.")
+    p.add_argument("prompt", help="prompt text, a file containing it, "
+                                   "or '-' for stdin")
+    p.add_argument("--spec-out", metavar="FILE",
+                   help="write the effective spec JSON to FILE")
+    p.add_argument("--json", action="store_true",
+                   help="print the full result as JSON")
+    args = p.parse_args(argv)
+
+    if args.prompt == "-":
+        text = sys.stdin.read()
+    elif Path(args.prompt).is_file():
+        text = Path(args.prompt).read_text(encoding="utf-8")
+    else:
+        text = args.prompt
+    try:
+        result = parse_prompt_spec(text)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.spec_out:
+        Path(args.spec_out).write_text(
+            json.dumps(result["effective_spec"], indent=2) + "\n")
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print("Stated spec:   ", json.dumps(result["spec"],
+                                            ensure_ascii=False))
+        if result["aspect_ratio"]:
+            print("Aspect ratio:  ", result["aspect_ratio"])
+        if result["derived"]:
+            print("Derived:       ", json.dumps(result["derived"],
+                                                ensure_ascii=False))
+        for warning in result["warnings"]:
+            print(f"warning: {warning}")
+        if args.spec_out:
+            print(f"Spec written:   {args.spec_out}")
+        print("\nResult:", "CONSISTENT" if result["consistent"]
+              else "INCONSISTENT")
+    return 0 if result["consistent"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["prompt"]:
+        return _prompt_main(argv[1:])
     args = build_parser().parse_args(argv)
 
     expect: dict = {}
